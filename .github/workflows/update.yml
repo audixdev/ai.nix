@@ -1,0 +1,176 @@
+name: Update
+
+on:
+  schedule:
+    # 18:07/21:07 UTC to check for any morning/early-afternoon (US) drops (evening in Berlin).
+    # 00:07/04:07 UTC to check for end-of-day (US) drops; results ready before Berlin morning.
+    - cron: "7 0,4,18,21 * * *"
+  workflow_dispatch: # the "Run workflow" button on the Actions tab
+    inputs:
+      app:
+        description: App to check
+        type: choice
+        default: all
+        options:
+          - all
+          - claude-desktop
+          - codex-desktop
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cachix/install-nix-action@v32
+
+      # Scheduled runs check every app; manual runs the one picked.
+      # Each app is updated, built and committed on its own, so one that
+      # fails to build does not hold back the other.
+      - name: Update, build and commit
+        id: update
+        env:
+          SELECTED: ${{ inputs.app || 'all' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if [ "$SELECTED" = all ]; then
+            apps="claude-desktop codex-desktop"
+          else
+            apps="$SELECTED"
+          fi
+
+          failed=""
+
+          for app in $apps; do
+            hashes=packages/$app/hashes.json
+            old=$(jq -r .version "$hashes")
+
+            echo "::group::$app"
+            # Fails on network errors or a malformed index.
+            if ! nix run ".#update-$app"; then
+              echo "::error::$app: update failed; not updating it."
+              git checkout -- "$hashes"
+              failed="$failed $app"
+              echo "::endgroup::"
+              continue
+            fi
+            new=$(jq -r .version "$hashes")
+
+            # Only commit versions that actually build.
+            if ! git diff --quiet "$hashes"; then
+              if nix build --print-build-logs --no-link ".#$app"; then
+                git commit -m "$app: $old -> $new" "$hashes"
+              else
+                echo "::error::$app $new failed to build; not updating it."
+                git checkout -- "$hashes"
+                failed="$failed $app"
+              fi
+            fi
+            echo "::endgroup::"
+          done
+
+          echo "failed=$failed" >> "$GITHUB_OUTPUT"
+
+      - name: Push
+        run: |
+          if [ -n "$(git log '@{u}..HEAD' --oneline)" ]; then
+            git push
+          else
+            echo "Nothing to push."
+          fi
+
+      # One release per update, listing every app's version and marking the
+      # new ones. Compared with the latest release rather than this run's
+      # commits, so the first run, a manual version bump, or a previously
+      # failed release still gets one.
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          previous=$(gh release view --json body --jq .body 2> /dev/null \
+            | sed -n 's/^<!-- ai-nix-versions: \(.*\) -->$/\1/p' || true)
+
+          if ! python3 .github/scripts/release_notes.py "$previous" notes.md title.txt; then
+            exit 0
+          fi
+
+          # Date tags, with a counter when there is more than one a day.
+          tag="v$(date -u +%Y.%m.%d)"
+          n=1
+          while gh release view "$tag" > /dev/null 2>&1; do
+            n=$((n + 1))
+            tag="v$(date -u +%Y.%m.%d).$n"
+          done
+
+          gh release create "$tag" \
+            --target "$(git rev-parse HEAD)" \
+            --title "$(cat title.txt)" \
+            --notes-file notes.md
+
+      - name: Report failed apps
+        if: steps.update.outputs.failed != ''
+        env:
+          FAILED: ${{ steps.update.outputs.failed }}
+        run: |
+          echo "::error::These apps failed their update or build and were not updated:$FAILED"
+          exit 1
+
+  # Open an issue once the updater has failed several runs in a row (e.g. a
+  # vendor changed its APT layout), and close it once a run succeeds. One
+  # failure is often just a flaky download, so it waits for a streak.
+  alert:
+    needs: update
+    if: always() && needs.update.result != 'cancelled' && needs.update.result != 'skipped'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      THRESHOLD: 3
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Open issue after repeated failures
+        if: needs.update.result == 'failure'
+        run: |
+          # Earlier finished runs, newest first; this run is still in progress.
+          # Count the failures that directly precede it, skipping cancelled runs.
+          previous=$(gh run list --workflow update.yml --branch main --limit 30 \
+            --json databaseId,status,conclusion \
+            --jq "[.[] | select(.databaseId != $GITHUB_RUN_ID and .status == \"completed\"
+                                and .conclusion != \"cancelled\" and .conclusion != \"skipped\")
+                   | .conclusion]
+                  | (map(. == \"failure\") | index(false)) // length")
+          streak=$((previous + 1))
+          echo "$streak failed run(s) in a row."
+          if [ "$streak" -lt "$THRESHOLD" ]; then
+            exit 0
+          fi
+
+          {
+            echo "The update workflow has failed $streak runs in a row."
+            echo
+            echo "Latest failed run: $RUN_URL"
+            echo
+            echo "Common causes: a vendor changed its APT layout, or a new version"
+            echo "doesn't build. The run's log says which app and step. This issue"
+            echo "closes itself after the next successful run."
+          } > body.md
+          .github/scripts/issue.sh open updater-failure "The app updater is failing" body.md
+
+      - name: Close issue
+        if: needs.update.result == 'success'
+        run: |
+          .github/scripts/issue.sh close updater-failure "Fixed: the updater succeeded in $RUN_URL."

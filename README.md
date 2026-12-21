@@ -170,11 +170,12 @@ your architecture, desktop environment and the output of running
 
 ## Maintaining
 
-One [GitHub Actions workflow](.github/workflows/) per app checks the vendor's APT
-repository four times a day. When a new release is out for every architecture, it
-updates that app's `hashes.json`, checks that the package still builds, and
-pushes the commit. It also publishes a release for each new version
-(`claude-desktop-v<version>`, `codex-desktop-v<version>`).
+One [update workflow](.github/workflows/update.yml) checks both vendors' APT
+repositories four times a day. Each app is updated, built and committed on its
+own, so one that fails to build does not hold back the other. When any app has a
+new version, it publishes a single dated release (`v2026.12.21`) whose notes list
+both apps, marking what is **new** and what is unchanged. If the updater fails
+several runs in a row, it opens an issue, and closes it again after a good run.
 
 The [CI workflow](.github/workflows/ci.yml) runs on pushes to `main` and on
 pull requests. It checks formatting, runs the flake checks and builds both
@@ -198,7 +199,7 @@ nix run .#update-claude-desktop
 nix run .#update-codex-desktop
 ```
 
-The update workflows only update the apps. Update `nixpkgs` now and then too:
+The update workflow only updates the apps. Update `nixpkgs` now and then too:
 
 ```bash
 nix flake update
@@ -212,7 +213,8 @@ nix flake update
 | `packages/<app>/package.nix` | How the `.deb` is turned into a Nix package |
 | `packages/<app>/hashes.json` | Pinned version, and a URL and hash per architecture |
 | `packages/<app>/update.py` | Updates `hashes.json` from the vendor's APT index |
-| `.github/workflows/` | CI and the automatic updaters |
+| `.github/workflows/` | CI and the automatic updater |
+| `.github/scripts/` | Release notes and issue helpers for the updater |
 
 ## License
 
