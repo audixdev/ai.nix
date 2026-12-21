@@ -1,4 +1,4 @@
-# ClaudeNix module for Home Manager
+# ai.nix module for Home Manager
 # This module installs the Claude Desktop application for a single user, and optionally installs QEMU for Cowork support.
 # Home Manager cannot load kernel modules: Cowork also needs `vhost_vsock`, which must be loaded system-wide.
 # General Public License v3.0 or later (GPL-3.0-or-later)
@@ -10,18 +10,18 @@ self:
   ...
 }:
 let
-  cfg = config.programs.claudenix;
+  cfg = config.programs.claude-desktop;
 in
 {
-  options.programs.claudenix = {
+  options.programs.claude-desktop = {
     enable = lib.mkEnableOption "Claude Desktop";
 
     package = lib.mkOption {
       type = lib.types.package;
       default =
-        self.packages.${pkgs.stdenv.hostPlatform.system}.default
-          or (throw "ClaudeNix only supports x86_64-linux and aarch64-linux");
-      defaultText = lib.literalExpression "claudenix.packages.\${system}.default";
+        self.packages.${pkgs.stdenv.hostPlatform.system}.claude-desktop
+          or (throw "ai.nix only supports x86_64-linux and aarch64-linux");
+      defaultText = lib.literalExpression "ai-nix.packages.\${system}.claude-desktop";
       description = "The Claude Desktop package to install.";
     };
 

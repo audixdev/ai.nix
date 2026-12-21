@@ -1,5 +1,5 @@
 {
-  description = "Claude Desktop for NixOS (unofficial)";
+  description = "AI desktop apps for NixOS: Claude Desktop and ChatGPT/Codex Desktop (unofficial)";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
@@ -8,8 +8,9 @@
     let
       inherit (nixpkgs) lib;
 
-      # One entry per architecture Anthropic publishes a .deb for.
-      systems = builtins.attrNames (lib.importJSON ./packages/claude-desktop/hashes.json).sources;
+      # One entry per architecture both vendors publish a .deb for.
+      systemsOf = app: builtins.attrNames (lib.importJSON ./packages/${app}/hashes.json).sources;
+      systems = lib.intersectLists (systemsOf "claude-desktop") (systemsOf "codex-desktop");
 
       forAllSystems =
         f:
@@ -18,7 +19,7 @@
           f rec {
             inherit system;
 
-            # Claude Desktop is unfree. Allow just this package, so users don't
+            # Both apps are unfree. Allow just these packages, so users don't
             # have to set allowUnfree themselves.
             pkgs = import nixpkgs {
               inherit system;
@@ -27,38 +28,51 @@
                 builtins.elem (lib.getName pkg) [
                   "claude-desktop"
                   "claude-desktop-unwrapped"
+                  "codex-desktop"
                 ];
             };
 
             claude-desktop = pkgs.callPackage ./packages/claude-desktop/package.nix { };
+            codex-desktop = pkgs.callPackage ./packages/codex-desktop/package.nix { };
           }
         );
+
+      updater = pkgs: app: {
+        type = "app";
+        program = lib.getExe (
+          pkgs.writeShellScriptBin "update-${app}" ''
+            exec ${pkgs.python3}/bin/python3 ${./packages/${app}/update.py} "$@"
+          ''
+        );
+        meta.description = "Update ${app} hashes.json to the latest release";
+      };
     in
     {
       packages = forAllSystems (
-        { claude-desktop, ... }:
+        { claude-desktop, codex-desktop, ... }:
         {
-          inherit claude-desktop;
+          inherit claude-desktop codex-desktop;
           default = claude-desktop;
         }
       );
 
-      nixosModules.default = import ./modules/claudenix.nix self;
+      nixosModules = {
+        default = import ./modules/nixos/default.nix self;
+        claude-desktop = import ./modules/nixos/claude-desktop.nix self;
+        codex-desktop = import ./modules/nixos/codex-desktop.nix self;
+      };
 
-      homeModules.default = import ./modules/home-manager.nix self;
+      homeModules = {
+        default = import ./modules/home-manager/default.nix self;
+        claude-desktop = import ./modules/home-manager/claude-desktop.nix self;
+        codex-desktop = import ./modules/home-manager/codex-desktop.nix self;
+      };
 
       apps = forAllSystems (
         { pkgs, ... }:
         {
-          update = {
-            type = "app";
-            program = lib.getExe (
-              pkgs.writeShellScriptBin "claudenix-update" ''
-                exec ${pkgs.python3}/bin/python3 ${./packages/claude-desktop/update.py} "$@"
-              ''
-            );
-            meta.description = "Update hashes.json to the latest Claude Desktop release";
-          };
+          update-claude-desktop = updater pkgs "claude-desktop";
+          update-codex-desktop = updater pkgs "codex-desktop";
         }
       );
 
@@ -69,10 +83,11 @@
           system,
           pkgs,
           claude-desktop,
+          codex-desktop,
         }:
         {
-          # Evaluate a minimal NixOS system with the module enabled, so option or
-          # config mistakes in the module fail `nix flake check`.
+          # Evaluate a minimal NixOS system with the modules enabled, so option or
+          # config mistakes in the modules fail `nix flake check`.
           module =
             let
               nixos = lib.nixosSystem {
@@ -80,7 +95,8 @@
                 modules = [
                   self.nixosModules.default
                   {
-                    programs.claudenix.enable = true;
+                    programs.claude-desktop.enable = true;
+                    programs.codex-desktop.enable = true;
                     boot.loader.grub.enable = false;
                     fileSystems."/" = {
                       device = "nodev";
@@ -93,14 +109,15 @@
               inherit (nixos) config;
             in
             assert builtins.elem claude-desktop config.environment.systemPackages;
+            assert builtins.elem codex-desktop config.environment.systemPackages;
             assert builtins.elem "vhost_vsock" config.boot.kernelModules;
-            pkgs.runCommand "claudenix-module-check" { } ''
+            pkgs.runCommand "ai-nix-module-check" { } ''
               # Force the whole system to evaluate, without building it.
               echo ${builtins.unsafeDiscardStringContext config.system.build.toplevel.drvPath} > $out
             '';
 
-          # Evaluate the Home Manager module against a stub of the one option it
-          # sets, so mistakes fail `nix flake check` without depending on Home
+          # Evaluate the Home Manager modules against a stub of the one option they
+          # set, so mistakes fail `nix flake check` without depending on Home
           # Manager itself.
           home-manager-module =
             let
@@ -113,15 +130,17 @@
                       type = lib.types.listOf lib.types.package;
                       default = [ ];
                     };
-                    config.programs.claudenix.enable = true;
+                    config.programs.claude-desktop.enable = true;
+                    config.programs.codex-desktop.enable = true;
                   }
                 ];
               };
               inherit (hm) config;
             in
             assert builtins.elem claude-desktop config.home.packages;
+            assert builtins.elem codex-desktop config.home.packages;
             assert builtins.elem pkgs.qemu_kvm config.home.packages;
-            pkgs.runCommand "claudenix-home-manager-module-check" { } ''
+            pkgs.runCommand "ai-nix-home-manager-module-check" { } ''
               echo ok > $out
             '';
         }

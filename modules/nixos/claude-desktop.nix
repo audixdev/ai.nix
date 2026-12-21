@@ -1,4 +1,4 @@
-# ClaudeNix module for NixOS
+# ai.nix module for NixOS
 # This module installs the Claude Desktop application and its dependencies, and optionally installs QEMU and loads the vsock kernel module for Cowork support.
 # General Public License v3.0 or later (GPL-3.0-or-later)
 self:
@@ -9,18 +9,18 @@ self:
   ...
 }:
 let
-  cfg = config.programs.claudenix;
+  cfg = config.programs.claude-desktop;
 in
 {
-  options.programs.claudenix = {
+  options.programs.claude-desktop = {
     enable = lib.mkEnableOption "Claude Desktop";
 
     package = lib.mkOption {
       type = lib.types.package;
       default =
-        self.packages.${pkgs.stdenv.hostPlatform.system}.default
-          or (throw "ClaudeNix only supports x86_64-linux and aarch64-linux");
-      defaultText = lib.literalExpression "claudenix.packages.\${system}.default";
+        self.packages.${pkgs.stdenv.hostPlatform.system}.claude-desktop
+          or (throw "ai.nix only supports x86_64-linux and aarch64-linux");
+      defaultText = lib.literalExpression "ai-nix.packages.\${system}.claude-desktop";
       description = "The Claude Desktop package to install.";
     };
 

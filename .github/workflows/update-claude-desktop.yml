@@ -11,7 +11,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: update
+  group: update-claude-desktop
   cancel-in-progress: false
 
 jobs:
@@ -41,7 +41,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.check.outputs.version }}
         run: |
-          if gh release view "v$VERSION" > /dev/null 2>&1; then
+          if gh release view "claude-desktop-v$VERSION" > /dev/null 2>&1; then
             echo "missing=false" >> "$GITHUB_OUTPUT"
           else
             echo "missing=true" >> "$GITHUB_OUTPUT"
@@ -60,6 +60,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "claude-desktop: update to $VERSION" packages/claude-desktop/hashes.json
+          git pull --rebase
           git push
 
       - name: Create release
@@ -68,9 +69,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.check.outputs.version }}
         run: |
-          gh release create "v$VERSION" \
+          gh release create "claude-desktop-v$VERSION" \
             --target "$(git rev-parse HEAD)" \
             --title "Claude Desktop $VERSION" \
-            --notes "ClaudeNix now supports Claude Desktop $VERSION.
+            --notes "ai.nix now supports Claude Desktop $VERSION.
 
-          Update with \`nix flake update claudenix\`, then rebuild your system."
+          Update with \`nix flake update ai-nix\`, then rebuild your system."

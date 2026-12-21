@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Update hashes.json to the newest Claude Desktop in Anthropic's APT index.
 
-Run from the repository root:  python3 packages/claude-desktop/update.py  (or: nix run .#update)
+Run from the repository root:  python3 packages/claude-desktop/update.py  (or: nix run .#update-claude-desktop)
 """
 
 import base64
