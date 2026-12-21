@@ -1,0 +1,76 @@
+name: Update Claude Desktop
+
+on:
+  schedule:
+    # 18:07/21:07 UTC to check for any morning/early-afternoon (US) drops (evening in Berlin).
+    # 00:07/04:07 UTC to check for end-of-day (US) drops; results ready before Berlin morning.
+    - cron: "7 0,4,18,21 * * *"
+  workflow_dispatch: # the "Run workflow" button on the Actions tab
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cachix/install-nix-action@v32
+
+      - name: Check for a new release
+        id: check
+        run: |
+          python3 packages/claude-desktop/update.py
+          if git diff --quiet packages/claude-desktop/hashes.json; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$(jq -r .version packages/claude-desktop/hashes.json)" >> "$GITHUB_OUTPUT"
+
+      # Checked separately from "changed", so the first run, a manual version
+      # bump, or a previously failed release still gets one.
+      - name: Check for a missing release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          if gh release view "v$VERSION" > /dev/null 2>&1; then
+            echo "missing=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "missing=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Only push and release versions that actually build.
+      - name: Build
+        if: steps.check.outputs.changed == 'true' || steps.release.outputs.missing == 'true'
+        run: nix build --print-build-logs .#claude-desktop
+
+      - name: Commit and push
+        if: steps.check.outputs.changed == 'true'
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "claude-desktop: update to $VERSION" packages/claude-desktop/hashes.json
+          git push
+
+      - name: Create release
+        if: steps.release.outputs.missing == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          gh release create "v$VERSION" \
+            --target "$(git rev-parse HEAD)" \
+            --title "Claude Desktop $VERSION" \
+            --notes "ClaudeNix now supports Claude Desktop $VERSION.
+
+          Update with \`nix flake update claudenix\`, then rebuild your system."
